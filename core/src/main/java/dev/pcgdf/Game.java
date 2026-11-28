@@ -11,6 +11,7 @@ import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.math.MathUtils;
+import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.FloatArray;
 import com.badlogic.gdx.utils.ScreenUtils;
@@ -21,6 +22,7 @@ import dev.pcgdf.entities.Player;
 import dev.pcgdf.fase.Decoration;
 
 import java.util.Arrays;
+import com.badlogic.gdx.utils.Align;
 
 public class Game extends ScreenAdapter {
     private static final float GRID_SIZE = 50f;
@@ -124,6 +126,37 @@ public class Game extends ScreenAdapter {
     private String mensagem = "";
     private float mensagemTimer = 0f;
 
+    // ===== MENSAGENS CONSCIENTIZADORAS =====
+    private static final float LARGURA_TELA_MSG = 760f;
+
+    private static final String[] MSG_VITORIA_COMPLETA = {
+        "Parabéns! Respeitar a sinalização e utilizar a faixa de pedestres são atitudes que salvam vidas. Continue sendo um exemplo no trânsito!",
+        "Você chegou ao seu destino com segurança! Lembre-se: atravessar na faixa e respeitar o semáforo é um direito e também uma responsabilidade.",
+        "Uma travessia segura começa com escolhas conscientes. Você demonstrou que paciência e atenção fazem toda a diferença!"
+    };
+
+    private static final String[] MSG_VITORIA_INCOMPLETA = {
+        "Você conseguiu chegar ao destino, mas será que fez o caminho mais seguro? Utilize sempre a faixa de pedestres!",
+        "Chegar ao outro lado é importante, mas chegar com segurança é essencial. Não deixe a pressa colocar sua vida em risco!",
+        "Nem sempre o caminho mais rápido é o melhor. Respeite as sinalizações e lembre-se de que sua segurança vem primeiro!"
+    };
+
+    private static final String[] MSG_PERDEU_VIDA = {
+        "Atenção! Um segundo de distração pode causar um acidente. Olhe para os dois lados antes de atravessar!",
+        "No trânsito, todo cuidado é pouco. Aguarde o momento certo e nunca atravesse sem verificar se é seguro!",
+        "Essa foi por pouco! Lembre-se: os veículos nem sempre conseguem parar a tempo. Respeite a sinalização e proteja sua vida!"
+    };
+
+    // frase fixa mostrada quando o jogador perde todas as vidas
+    private static final String MSG_FIM_DE_JOGO = "Você perdeu suas 4 vidas nesta partida, mas lembre-se: na vida real, você só tem uma. Cuide dela! Respeite as sinalizações, tenha atenção ao atravessar e faça escolhas seguras. Sua vida vale mais que qualquer pressa!";
+
+    private boolean mostrandoTelaMensagem = false;  // true = jogo pausado mostrando a tela
+    private String telaTitulo = "";
+    private String telaTexto = "";
+    private Color telaCor = Color.WHITE;            // cor do título e da borda do painel
+    private float telaTempoBloqueio = 0f;           // evita fechar a tela sem querer ao apertar tecla na hora
+
+
     public Game() {
         shapeRender = new ShapeRenderer();
         batch = new SpriteBatch();
@@ -192,6 +225,7 @@ public class Game extends ScreenAdapter {
         desenharSinais();
         desenharBarraDeAviso();
         desenharPainelFimDeJogo();
+        desenharPainelMensagem();
         shapeRender.end();
 
         Main.getInstance().batch.setProjectionMatrix(viewport.getCamera().combined);
@@ -209,11 +243,19 @@ public class Game extends ScreenAdapter {
         }
 
         if (gameOver) desenharTextoFimDeJogo();
+        if (mostrandoTelaMensagem) desenharTextoTelaMensagem();
 
         Main.getInstance().batch.end();
     }
 
     private void handleInput() {
+        if (mostrandoTelaMensagem) {
+    // qualquer tecla fecha a tela e o jogo continua
+        if (telaTempoBloqueio <= 0f && Gdx.input.isKeyJustPressed(Input.Keys.ANY_KEY)) {
+        mostrandoTelaMensagem = false;
+    }
+        return; // enquanto a tela está aberta, o jogador não se move
+}
         if (gameOver) {
             if (Gdx.input.isKeyJustPressed(Input.Keys.ENTER)) Main.getInstance().setScreen(new Game());
             if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE)) Main.getInstance().setScreen(new TitleScreen());
@@ -242,6 +284,10 @@ public class Game extends ScreenAdapter {
 
     private void update(float delta) {
         if (gameOver) return;
+        if (mostrandoTelaMensagem) {
+        if (telaTempoBloqueio > 0f) telaTempoBloqueio -= delta;
+            return; // pausa carros, sinal e tudo mais
+}
 
         if (mensagemTimer > 0f) mensagemTimer -= delta;
 
@@ -267,8 +313,12 @@ public class Game extends ScreenAdapter {
                 if (car.isCollidingWith(player)) {
                     Gdx.app.log("EVENT", "atropelado. Vidas restantes: " + (player.getVidas() - 1));
                     player.perderVida();
-                    mostrarMensagem("Ops! Olhe os carros antes de atravessar!");
                     respawn();
+
+                    // só mostra a mensagem se ainda restam vidas (senão aparece o FIM DE JOGO)
+                    if (!gameOver) {
+                    abrirTelaMensagem("ATENÇÃO!", MSG_PERDEU_VIDA[MathUtils.random(MSG_PERDEU_VIDA.length - 1)], Color.ORANGE);
+                    }
 
                     return;
                 }
@@ -280,24 +330,40 @@ public class Game extends ScreenAdapter {
             }
         }
 
-        if (player.getY() >= goalY) {
-            Gdx.app.log("EVENT", "nice");
+      if (player.getY() >= goalY) {
+    Gdx.app.log("EVENT", "nice");
 
-            int ganho = usouFaixa ? 15 : 10;
-            pontos += ganho;
-            fase++;
+    // guarda antes do respawn(), que zera o usouFaixa
+    boolean pisouNaFaixa = usouFaixa;
 
-            String extra;
+    int ganho = pisouNaFaixa ? 15 : 10; // 15 pontos se pisou na faixa
+    pontos += ganho;
+    fase++;
 
-            if (fase <= MAX_RUAS) extra = "Nova rua e carros mais rapidos!";
-            else if (usouFaixa) extra = "Usou a faixa, muito bem!";
-            else extra = DICAS[MathUtils.random(DICAS.length - 1)];
+    String extra;
 
-            mostrarMensagem("+" + ganho + " pontos - " + extra);
+    if (fase <= MAX_RUAS) extra = "Nova rua e carros mais rapidos!";
+    else if (pisouNaFaixa) extra = "Usou a faixa, muito bem!";
+    else extra = DICAS[MathUtils.random(DICAS.length - 1)];
 
-            respawn();
-        }
+    mostrarMensagem("+" + ganho + " pontos - " + extra);
+
+    respawn();
+
+    if (pisouNaFaixa) {
+        // sorteia UMA frase do grupo 1
+        abrirTelaMensagem("PARABÉNS!",
+            MSG_VITORIA_COMPLETA[MathUtils.random(MSG_VITORIA_COMPLETA.length - 1)],
+            Color.GREEN);
+    } else {
+        // sorteia UMA frase do grupo 2
+        abrirTelaMensagem("CAMINHO SEGURO?",
+            MSG_VITORIA_INCOMPLETA[MathUtils.random(MSG_VITORIA_INCOMPLETA.length - 1)],
+            Color.YELLOW);
     }
+}
+}
+
 
     private void setupLanes() {
         for (int i = entidades.size - 1; i >= 0; i--) {
@@ -729,6 +795,55 @@ public class Game extends ScreenAdapter {
         return Math.min(1f + (fase - 1) * 0.3f, 4f);
     }
 
+    // Liga a tela de mensagem e pausa o jogo
+private void abrirTelaMensagem(String titulo, String texto, Color cor) {
+    mostrandoTelaMensagem = true;
+    telaTitulo = titulo;
+    telaTexto = texto;
+    telaCor = cor;
+    telaTempoBloqueio = 0.6f; // por 0,6s a tecla não fecha a tela
+}
+
+// Desenha o painel (retângulos). Chamado dentro do bloco do shapeRender
+private void desenharPainelMensagem() {
+    if (!mostrandoTelaMensagem) return;
+
+    float cx = viewport.getWorldWidth() / 2f;
+    float cy = viewport.getWorldHeight() / 2f;
+
+    shapeRender.setColor(telaCor);                                        // borda
+    shapeRender.rect(cx - LARGURA_TELA_MSG / 2f - 4f, cy - 144f, LARGURA_TELA_MSG + 8f, 318f);
+
+    shapeRender.setColor(0.05f, 0.05f, 0.1f, 1f);                         // fundo
+    shapeRender.rect(cx - LARGURA_TELA_MSG / 2f, cy - 140f, LARGURA_TELA_MSG, 310f);
+}
+
+// Desenha os textos do painel. Chamado dentro do bloco do batch
+private void desenharTextoTelaMensagem() {
+    Main m = Main.getInstance();
+    float cy = viewport.getWorldHeight() / 2f;
+    float larguraTexto = LARGURA_TELA_MSG - 60f;
+
+    // título
+    m.fonteGrande.getData().setScale(0.7f);
+    m.fonteGrande.setColor(telaCor);
+    desenharTextoCentralizado(m.fonteGrande, telaTitulo, cy + 150f);
+    m.fonteGrande.getData().setScale(1f);
+
+    // mensagem, com quebra de linha automática
+    m.fonteMedia.getData().setScale(0.8f);
+    GlyphLayout layout = new GlyphLayout(m.fonteMedia, telaTexto, Color.WHITE, larguraTexto, Align.center, true);
+    m.fonteMedia.draw(m.batch, layout, (viewport.getWorldWidth() - larguraTexto) / 2f, cy + 75f);
+    m.fonteMedia.getData().setScale(1f);
+
+    // instrução (só aparece depois do bloqueio)
+    if (telaTempoBloqueio <= 0f) {
+        m.font.setColor(Color.YELLOW);
+        desenharTextoCentralizado(m.font, "Pressione qualquer tecla para continuar", cy - 110f);
+        m.font.setColor(Color.WHITE);
+    }
+}
+
     private void mostrarMensagem(String texto) {
         mensagem = texto;
         mensagemTimer = 3.5f;
@@ -1017,31 +1132,43 @@ public class Game extends ScreenAdapter {
     }
 
     private void desenharPainelFimDeJogo() {
-        if (!gameOver) return;
+    if (!gameOver) return;
 
-        float largura = Math.min(viewport.getWorldWidth() - 40f, 520f);
-        float cx = viewport.getWorldWidth() / 2f;
-        float cy = viewport.getWorldHeight() / 2f;
+    float largura = Math.min(viewport.getWorldWidth() - 40f, 900f); // painel mais largo
+    float cx = viewport.getWorldWidth() / 2f;
+    float cy = viewport.getWorldHeight() / 2f;
 
-        shapeRender.setColor(0.95f, 0.75f, 0.15f, 1f);
-        shapeRender.rect(cx - largura / 2f - 3f, cy - 93f, largura + 6f, 196f);
+    shapeRender.setColor(0.95f, 0.75f, 0.15f, 1f); // borda amarela
+    shapeRender.rect(cx - largura / 2f - 3f, cy - 183f, largura + 6f, 376f);
 
-        shapeRender.setColor(0.05f, 0.05f, 0.1f, 1f);
-        shapeRender.rect(cx - largura / 2f, cy - 90f, largura, 190f);
-    }
+    shapeRender.setColor(0.05f, 0.05f, 0.1f, 1f);  // fundo escuro
+    shapeRender.rect(cx - largura / 2f, cy - 180f, largura, 370f);
+}
 
     private void desenharTextoFimDeJogo() {
+        Main m = Main.getInstance();
         float cy = viewport.getWorldHeight() / 2f;
+        float larguraTexto = Math.min(viewport.getWorldWidth() - 40f, 900f) - 60f;
 
-        Main.getInstance().fonteGrande.setColor(1f, 0.3f, 0.3f, 1f);
-        desenharTextoCentralizado(Main.getInstance().fonteGrande, "FIM DE JOGO", cy + 80f);
+        // título
+        m.fonteGrande.setColor(1f, 0.3f, 0.3f, 1f);
+        desenharTextoCentralizado(m.fonteGrande, "FIM DE JOGO", cy + 175f);
 
-        Main.getInstance().fonteMedia.setColor(Color.WHITE);
-        desenharTextoCentralizado(Main.getInstance().fonteMedia, "Pontos: " + pontos + "   Fase: " + fase, cy + 10f);
+        // pontos e fase
+        m.fonteMedia.getData().setScale(1f);
+        m.fonteMedia.setColor(Color.WHITE);
+        desenharTextoCentralizado(m.fonteMedia, "Pontos: " + pontos + "   Fase: " + fase, cy + 110f);
 
-        Main.getInstance().font.setColor(Color.YELLOW);
-        desenharTextoCentralizado(Main.getInstance().font, "ENTER: jogar de novo   ESC: menu", cy - 45f);
-        Main.getInstance().font.setColor(Color.WHITE);
+        // frase conscientizadora, com quebra de linha automática
+        m.fonteMedia.getData().setScale(0.7f);
+        GlyphLayout layout = new GlyphLayout(m.fonteMedia, MSG_FIM_DE_JOGO, Color.WHITE, larguraTexto, Align.center, true);
+        m.fonteMedia.draw(m.batch, layout, (viewport.getWorldWidth() - larguraTexto) / 2f, cy + 60f);
+        m.fonteMedia.getData().setScale(1f);
+
+        // instruções
+        m.font.setColor(Color.YELLOW);
+        desenharTextoCentralizado(m.font, "ENTER: jogar de novo   ESC: menu", cy - 140f);
+        m.font.setColor(Color.WHITE);
     }
 
     private void desenharTextoCentralizado(BitmapFont fonte, String texto, float y) {
